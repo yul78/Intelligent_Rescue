@@ -24,7 +24,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "bsp_oled.h"
+#include "bsp_imu963.h"
+#include "bsp_key.h"
+#include <stdio.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -56,6 +59,69 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+static void DrawTestFrame(uint32_t now, const BSP_IMU963_Motion *motion)
+{
+  char line[20];
+  BSP_OLED_Clear();
+  snprintf(line, sizeof(line), "F407   %7lus", (unsigned long)(now / 1000U));
+  BSP_OLED_DrawText(0, 0, line);
+  snprintf(line, sizeof(line), "KEY  %d  %d  %d  %d",
+           BSP_Key_IsPressed(BSP_KEY_1), BSP_Key_IsPressed(BSP_KEY_2),
+           BSP_Key_IsPressed(BSP_KEY_3), BSP_Key_IsPressed(BSP_KEY_4));
+  BSP_OLED_DrawText(0, 16, line);
+
+  if (motion == NULL)
+  {
+    BSP_OLED_DrawText(0, 32, "IMU963RA OFFLINE");
+    BSP_OLED_DrawText(0, 48, "Retrying...");
+    return;
+  }
+
+  snprintf(line, sizeof(line), "X%+5d  Y%+5d",
+           (int)(motion->accel_g.x * 1000.0f), (int)(motion->accel_g.y * 1000.0f));
+  BSP_OLED_DrawText(0, 32, line);
+  snprintf(line, sizeof(line), "Z%+5d mg IMU OK", (int)(motion->accel_g.z * 1000.0f));
+  BSP_OLED_DrawText(0, 48, line);
+}
+
+/* Transfer one 8-pixel page per pass so keys are polled between pages. */
+static void RunDisplayTest(void)
+{
+  static bool oled_ready, imu_ready;
+  static uint32_t oled_retry, imu_retry, frame_start;
+  static uint8_t page = 8;
+  uint32_t now = HAL_GetTick();
+  BSP_IMU963_Motion motion;
+
+  BSP_Key_Update();
+  if (!oled_ready)
+  {
+    if ((int32_t)(now - oled_retry) < 0) return;
+    oled_ready = BSP_OLED_Init();
+    oled_retry = now + 1000U;
+    if (!oled_ready) return;
+    page = 8;
+    frame_start = now - 100U;
+  }
+
+  if (page == 8)
+  {
+    if (now - frame_start < 100U) return;
+    frame_start = now;
+    if (!imu_ready && (int32_t)(now - imu_retry) >= 0)
+    {
+      imu_ready = BSP_IMU963_Init();
+      imu_retry = now + 1000U;
+    }
+    if (imu_ready) imu_ready = BSP_IMU963_ReadMotion(&motion);
+    DrawTestFrame(now, imu_ready ? &motion : NULL);
+    page = 0;
+  }
+  oled_ready = BSP_OLED_RefreshArea(0, page * 8U, 128, 8);
+  if (!oled_ready) oled_retry = now + 1000U;
+  ++page;
+}
 
 /* USER CODE END 0 */
 
@@ -106,6 +172,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
+    RunDisplayTest();
   }
   /* USER CODE END 3 */
 }
